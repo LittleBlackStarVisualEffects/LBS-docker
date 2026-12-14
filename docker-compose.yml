@@ -12,7 +12,7 @@ services:
 
     volumes:
       - "/etc/localtime:/etc/localtime:ro"
-      - "db:/var/lib/postgresql/data"
+      - "db17:/var/lib/postgresql/data"
 
     environment:
       - "POSTGRES_USER=ayon"
@@ -92,4 +92,6 @@ services:
       - "AYON_SERVER_URL=http://192.168.0.24:5000"
 
 volumes:
-  db: {}
+  # db17 holds the PostgreSQL 17 cluster (migrated 2026-07-24).
+  # The old PG15 volume "lbs-docker_db" is kept for rollback.
+  db17: {}
