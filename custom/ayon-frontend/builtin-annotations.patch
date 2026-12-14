@@ -1,0 +1,368 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 428b509e1..5158db7e0 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -10,6 +10,7 @@ Some parts of the codebase have their own `AGENTS.md` next to the code. It expla
+ | Area | Guide |
+ | --- | --- |
+ | Markdown editor (Lexical): comments, descriptions, text cells | [shared/src/components/MarkdownEditor/AGENTS.md](shared/src/components/MarkdownEditor/AGENTS.md) |
++| Annotations (built-in, used without Powerpack): drawing on frames in the viewer | [src/containers/Annotations/AGENTS.md](src/containers/Annotations/AGENTS.md) |
+ 
+ ## Hot reload
+ - A `.tsx`/`.jsx` file that defines components must export only components (types are fine). Put everything else in a sibling module:
+diff --git a/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts b/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts
+index cf56bd9d7..dafd9c460 100644
+--- a/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts
++++ b/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts
+@@ -1,3 +1,4 @@
++import { useRef } from 'react'
+ import { uploadFile } from '../helpers'
+ import { toast } from 'react-toastify'
+ import { useFeedContext } from '../../../context/feed'
+@@ -12,7 +13,10 @@ type Props = {
+ }
+ 
+ const useAnnotationsUpload = ({ projectName, onSuccess, onProgress, onStart, onError }: Props) => {
+-  const { removeAnnotation, exportAnnotationComposite } = useFeedContext()
++  const { annotations, removeAnnotation, exportAnnotationComposite } = useFeedContext()
++  // the annotations as they are now, not as they were when the upload started
++  const annotationsRef = useRef(annotations)
++  annotationsRef.current = annotations
+ 
+   const uploadAnnotation = async (annotation: any) => {
+     const composite = await exportAnnotationComposite?.(annotation.id)
+@@ -20,11 +24,15 @@ const useAnnotationsUpload = ({ projectName, onSuccess, onProgress, onStart, onE
+       throw new Error(`Exporting composite image for annotation ${annotation.id} failed`)
+     }
+ 
++    // a stroke drawn just before posting may have replaced the layer since the input rendered
++    const annotationData =
++      annotationsRef.current?.[annotation.id]?.annotationData ?? annotation.annotationData
++
+     const compositeFile = new File([composite], annotation.name, {
+       type: 'image/png',
+     })
+ 
+-    const transparent = await fetch(annotation.annotationData).then((r) => r.blob())
++    const transparent = await fetch(annotationData).then((r) => r.blob())
+     const transparentFile = new File([transparent], `annotation-${annotation.name}`, {
+       type: 'image/png',
+     })
+diff --git a/src/containers/VideoPlayer/VideoPlayer.jsx b/src/containers/VideoPlayer/VideoPlayer.jsx
+index 81f821f0e..eb87d5220 100644
+--- a/src/containers/VideoPlayer/VideoPlayer.jsx
++++ b/src/containers/VideoPlayer/VideoPlayer.jsx
+@@ -79,6 +79,8 @@ const VideoPlayer = ({ src, frameRate, aspectRatio, autoplay, onPlay, reviewable
+     commentFrameLink,
+     registerFrameLinkPlayer,
+     feedFrameLinks,
++    savedAnnotations,
++    isBuiltinAnnotations,
+   } = useViewer()
+ 
+   const videoRef = useRef(null)
+@@ -137,7 +139,14 @@ const VideoPlayer = ({ src, frameRate, aspectRatio, autoplay, onPlay, reviewable
+     },
+   )
+ 
+-  useGoToFrame({ setCurrentTime, frameRate, duration, videoElement: videoRef.current })
++  useGoToFrame({
++    setCurrentTime,
++    frameRate,
++    duration,
++    videoElement: videoRef.current,
++    // the built-in annotation tools draw on exactly the frame a comment jumps to
++    firstFrame: isBuiltinAnnotations ? 1 : 0,
++  })
+ 
+   const { annotations } = useAnnotations()
+ 
+@@ -168,10 +177,13 @@ const VideoPlayer = ({ src, frameRate, aspectRatio, autoplay, onPlay, reviewable
+     return Array.from(new Set(links.map((link) => link.startFrame)))
+   }, [feedFrameLinks, commentFrameLink?.draft, commentFrameLink?.editPreview, selectedVersionId])
+ 
++  // frames with a drawing: the ones being drawn, and the ones of posted comments
+   const annotatedFrames = useMemo(() => {
+-    const frames = Object.values(annotations).flatMap(({ range }) => range)
++    const frames = [...Object.values(annotations), ...savedAnnotations].flatMap(
++      ({ range }) => range || [],
++    )
+     return Array.from(new Set(frames))
+-  }, [annotations])
++  }, [annotations, savedAnnotations])
+ 
+   const handleLoad = () => {
+     console.debug('VideoPlayer: handleLoad')
+diff --git a/src/containers/VideoPlayer/hooks/useGoToFrame.ts b/src/containers/VideoPlayer/hooks/useGoToFrame.ts
+index 6df362743..61a0cd1ea 100644
+--- a/src/containers/VideoPlayer/hooks/useGoToFrame.ts
++++ b/src/containers/VideoPlayer/hooks/useGoToFrame.ts
+@@ -7,15 +7,25 @@ type Props = {
+   frameRate: number
+   duration: number
+   videoElement: HTMLVideoElement
++  // The number of the first frame in the frames this hook is given. Annotations and
++  // frame links count from 1, while the player counts from 0: without this the
++  // player lands one frame after the one that was asked for.
++  firstFrame?: number
+ }
+ 
+-const useGoToFrame = ({ setCurrentTime, frameRate, duration, videoElement }: Props) => {
++const useGoToFrame = ({
++  setCurrentTime,
++  frameRate,
++  duration,
++  videoElement,
++  firstFrame = 0,
++}: Props) => {
+   const dispatch = useAppDispatch()
+   const frame = useAppSelector((state) => state.viewer.goToFrame)
+ 
+   useEffect(() => {
+     if (frame !== null) {
+-      const time = Math.max(0, Math.min(duration, frame / frameRate))
++      const time = Math.max(0, Math.min(duration, (frame - firstFrame) / frameRate))
+       videoElement.currentTime = time
+       setCurrentTime(time)
+       dispatch(goToFrame(null))
+diff --git a/src/containers/Viewer/ViewerDetailsPanel.tsx b/src/containers/Viewer/ViewerDetailsPanel.tsx
+index 3234895c6..29ad8ddeb 100644
+--- a/src/containers/Viewer/ViewerDetailsPanel.tsx
++++ b/src/containers/Viewer/ViewerDetailsPanel.tsx
+@@ -1,6 +1,6 @@
+ // mainly just a wrapper for data fetching
+ 
+-import { useMemo } from 'react'
++import { useCallback, useMemo } from 'react'
+ import { DetailsPanel } from '@shared/containers'
+ import { useGetUsersAssigneeQuery } from '@shared/api'
+ import { DetailsPanelSlideOut } from '@shared/containers'
+@@ -10,6 +10,7 @@ import { useViewer } from '@context'
+ import { EntityListsContextBoundary } from '@pages/ProjectListsPage/context'
+ import { useDetailsPanelContext } from '@shared/context'
+ import { DetailsPanelContext } from '@shared/context'
++import type { SavedAnnotationMetadata } from '@shared/containers/Feed'
+ 
+ type Props = {
+   versionIds: string[]
+@@ -30,14 +31,50 @@ const ViewerDetailsPanel = ({ versionIds = [], projectName, noVersions, hidden }
+ 
+   // listen to the viewer for annotations
+   // later on, other hooks can be tried here to get annotations from different sources
+-  const { useAnnotations, commentFrameLink, feedFrameLinks, setFeedFrameLinks } = useViewer()
++  const {
++    useAnnotations,
++    commentFrameLink,
++    feedFrameLinks,
++    setFeedFrameLinks,
++    isBuiltinAnnotations,
++    setFeedAnnotations: setViewerFeedAnnotations,
++  } = useViewer()
+   const { annotations, removeAnnotation, exportAnnotationComposite } = useAnnotations()
+ 
+   // the viewer's feed links comments to frames of the viewer's player
+   const detailsPanelContext = useDetailsPanelContext()
++
++  // The viewer keeps the annotations of its own feed, with the version they belong to:
++  // the details panel behind the viewer reports its annotations to the same context.
++  const versionId = versionIds[0]
++  const setPanelFeedAnnotations = detailsPanelContext.setFeedAnnotations
++  const setFeedAnnotations = useCallback(
++    (feedAnnotations: SavedAnnotationMetadata[]) => {
++      setPanelFeedAnnotations(feedAnnotations)
++      setViewerFeedAnnotations(versionId, feedAnnotations)
++    },
++    [setPanelFeedAnnotations, setViewerFeedAnnotations, versionId],
++  )
++
+   const viewerDetailsPanelContext = useMemo(
+-    () => ({ ...detailsPanelContext, commentFrameLink, feedFrameLinks, setFeedFrameLinks }),
+-    [detailsPanelContext, commentFrameLink, feedFrameLinks, setFeedFrameLinks],
++    () => ({
++      ...detailsPanelContext,
++      commentFrameLink,
++      feedFrameLinks,
++      setFeedFrameLinks,
++      setFeedAnnotations,
++      // the built-in annotation tools show posted annotations on the player, so a
++      // comment can jump to its annotated frame
++      feedAnnotationsEnabled: isBuiltinAnnotations || detailsPanelContext.feedAnnotationsEnabled,
++    }),
++    [
++      detailsPanelContext,
++      commentFrameLink,
++      feedFrameLinks,
++      setFeedFrameLinks,
++      setFeedAnnotations,
++      isBuiltinAnnotations,
++    ],
+   )
+ 
+   if (!projectName) return null
+diff --git a/src/context/viewer/ViewerContext.tsx b/src/context/viewer/ViewerContext.tsx
+index 91e51549f..530e67729 100644
+--- a/src/context/viewer/ViewerContext.tsx
++++ b/src/context/viewer/ViewerContext.tsx
+@@ -1,5 +1,13 @@
+ import { useLoadModule } from '@shared/hooks/useLoadModule'
+ import AnnotationToolsFallback from '@components/AnnotationsTools/AnnotationTools'
++import {
++  AnnotationsProvider as BuiltinAnnotationsProvider,
++  AnnotationsEditorProvider as BuiltinAnnotationsEditorProvider,
++  AnnotationsCanvas as BuiltinAnnotationsCanvas,
++  AnnotationTools as BuiltinAnnotationTools,
++  useBuiltinAnnotations,
++  useBuiltinDrawHistory,
++} from '@containers/Annotations'
+ import {
+   AnnotationsProviderProps,
+   AnnotationsEditorProviderProps,
+@@ -18,6 +26,8 @@ import {
+ import { createPortal } from 'react-dom'
+ import { toast } from 'react-toastify'
+ import { usePowerpack } from '@shared/context'
++import type { SavedAnnotationMetadata } from '@shared/containers/Feed'
++import { useAppSelector } from '@state/store'
+ import type {
+   CommentFrameLink,
+   CommentFrameLinkApi,
+@@ -63,6 +73,11 @@ export interface ViewerContextType {
+   // frame links of the viewer's feed, kept apart from feeds outside the viewer
+   feedFrameLinks: FeedFrameLink[]
+   setFeedFrameLinks: (links: FeedFrameLink[]) => void
++  // the viewer's own annotation tools are in use (Powerpack is not licensed)
++  isBuiltinAnnotations: boolean
++  // annotations of the comments posted on the selected version, for the built-in tools
++  savedAnnotations: SavedAnnotationMetadata[]
++  setFeedAnnotations: (versionId: string | undefined, annotations: SavedAnnotationMetadata[]) => void
+ }
+ 
+ // Frame links of the viewer: always a single frame (no in/out range, unlike the
+@@ -110,13 +125,46 @@ const useViewerFrameLink = (selectedVersionId?: string) => {
+   return { commentFrameLink, registerFrameLinkPlayer, feedFrameLinks, setFeedFrameLinks }
+ }
+ 
++// Annotations of the comments in the viewer's feed, kept apart from feeds outside the viewer.
++// They are stored with the version their feed belongs to, so a version never shows another's.
++const NO_SAVED_ANNOTATIONS: SavedAnnotationMetadata[] = []
++
++const useViewerFeedAnnotations = (selectedVersionId?: string) => {
++  const [feedAnnotations, setFeedAnnotationsState] = useState<{
++    versionId?: string
++    annotations: SavedAnnotationMetadata[]
++  }>({ annotations: NO_SAVED_ANNOTATIONS })
++
++  const setFeedAnnotations = useCallback(
++    (versionId: string | undefined, annotations: SavedAnnotationMetadata[]) =>
++      setFeedAnnotationsState((prev) =>
++        // an empty feed reports its (lack of) annotations often
++        prev.versionId === versionId && !prev.annotations.length && !annotations.length
++          ? prev
++          : { versionId, annotations },
++      ),
++    [],
++  )
++
++  const savedAnnotations =
++    selectedVersionId && feedAnnotations.versionId === selectedVersionId
++      ? feedAnnotations.annotations
++      : NO_SAVED_ANNOTATIONS
++
++  return { savedAnnotations, setFeedAnnotations }
++}
++
+ type ViewerProviderProps = {
+   children: ReactNode
+   selectedVersionId?: string
+ }
+ 
+ export const ViewerProvider = ({ children, selectedVersionId }: ViewerProviderProps) => {
+-  const { powerLicense } = usePowerpack()
++  const { powerLicense, isLoading: isLoadingLicense } = usePowerpack()
++  // Without a Powerpack license the viewer uses its own annotation tools (@containers/Annotations).
++  // The license check itself is not touched: with a license, Powerpack's tools load as before.
++  const isBuiltinAnnotations = !powerLicense && !isLoadingLicense
++  const projectName = useAppSelector((state) => state.viewer.projectName)
+   const minVersion = '1.0.0'
+   // get annotation remotes
+   const [AnnotationsProvider, { isLoaded: isLoadedProvider, outdated }] = useLoadModule({
+@@ -178,30 +226,57 @@ export const ViewerProvider = ({ children, selectedVersionId }: ViewerProviderPr
+   }, [!!outdated])
+ 
+   const frameLink = useViewerFrameLink(selectedVersionId)
++  const { savedAnnotations, setFeedAnnotations } = useViewerFeedAnnotations(selectedVersionId)
+ 
+-  const isLoaded =
++  const isLoadedPowerpack =
+     isLoadedProvider && isLoadedEditorProvider && isLoadedCanvas && isLoadedHook && isLoadedTools
++  const isLoaded = isBuiltinAnnotations || isLoadedPowerpack
+ 
+   // get annotations-tools dom element for portal
+   const createToolbar = useCallback(() => {
+     const container = document.getElementById('annotation-tools')
+-    return container ? createPortal(<AnnotationTools />, container) : null
+-  }, [isLoaded])
++    if (!container) return null
++    return createPortal(
++      isBuiltinAnnotations ? <BuiltinAnnotationTools /> : <AnnotationTools />,
++      container,
++    )
++  }, [isLoaded, isBuiltinAnnotations])
++
++  // The two sets are never mixed. Switching between them swaps the provider below for
++  // another component, which remounts the viewer, so the hooks swapped here stay safe.
++  const annotationModules = isBuiltinAnnotations
++    ? {
++        AnnotationsEditorProvider: BuiltinAnnotationsEditorProvider,
++        AnnotationsCanvas: BuiltinAnnotationsCanvas,
++        useAnnotations: useBuiltinAnnotations,
++        useDrawHistory: useBuiltinDrawHistory,
++      }
++    : { AnnotationsEditorProvider, AnnotationsCanvas, useAnnotations, useDrawHistory }
+ 
+   return (
+     <ViewerContext.Provider
+       value={{
+         isLoaded,
+         createToolbar,
+-        AnnotationsEditorProvider,
+-        AnnotationsCanvas,
+-        useAnnotations,
+-        useDrawHistory,
++        ...annotationModules,
+         selectedVersionId,
+         ...frameLink,
++        isBuiltinAnnotations,
++        savedAnnotations: isBuiltinAnnotations ? savedAnnotations : NO_SAVED_ANNOTATIONS,
++        setFeedAnnotations,
+       }}
+     >
+-      <AnnotationsProvider versionId={selectedVersionId || ''}>{children}</AnnotationsProvider>
++      {isBuiltinAnnotations ? (
++        <BuiltinAnnotationsProvider
++          versionId={selectedVersionId || ''}
++          projectName={projectName}
++          savedAnnotations={savedAnnotations}
++        >
++          {children}
++        </BuiltinAnnotationsProvider>
++      ) : (
++        <AnnotationsProvider versionId={selectedVersionId || ''}>{children}</AnnotationsProvider>
++      )}
+     </ViewerContext.Provider>
+   )
+ }
+diff --git a/src/context/viewer/ViewerContextInstance.ts b/src/context/viewer/ViewerContextInstance.ts
+index 812aefd85..bc3d3a9a7 100644
+--- a/src/context/viewer/ViewerContextInstance.ts
++++ b/src/context/viewer/ViewerContextInstance.ts
+@@ -23,6 +23,9 @@ const defaultViewerContext = {
+   registerFrameLinkPlayer: () => {},
+   feedFrameLinks: [],
+   setFeedFrameLinks: () => {},
++  isBuiltinAnnotations: false,
++  savedAnnotations: [],
++  setFeedAnnotations: () => {},
+ }
+ 
+ export const ViewerContext = createContext<ViewerContextType>(defaultViewerContext)
