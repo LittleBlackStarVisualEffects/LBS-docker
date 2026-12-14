@@ -1,0 +1,6 @@
+# The patch must keep the line endings it was made with, or `git apply` rejects it.
+*.patch -text
+# Run by bash, also on Linux.
+*.sh text eol=lf
+# Copied into ./frontend as they are, and compared with the copy there.
+overlay/** text eol=lf
