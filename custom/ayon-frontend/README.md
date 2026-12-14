@@ -5,7 +5,7 @@ The server image ships upstream's frontend in `/frontend`. This folder holds wha
 
 | Path | What it is |
 | --- | --- |
-| `builtin-annotations.patch` | Our edits to upstream files |
+| `upstream.patch` | Our edits to upstream files |
 | `overlay/` | Files upstream doesn't have, copied over the checkout as they are |
 | `build.sh` | Clones upstream at the commit of the server image, applies both, builds |
 
@@ -23,6 +23,12 @@ Upstream ships the drawing tools of the viewer only with the Powerpack addon. Wi
 The license check is not touched. With a Powerpack license, Powerpack's own tools load as before and none of this code runs.
 
 The code is in `overlay/src/containers/Annotations`. Its `AGENTS.md` explains how it fits into the viewer and what is easy to break.
+
+## Comment categories
+
+The category picker of the comment box asks for Powerpack when there is no license. With this change it also works when the server has categories of its own, which is what [custom/ayon-backend](../ayon-backend/README.md) adds. With no categories the Powerpack prompt stays.
+
+The change is one condition in `CommentInput.tsx`, in `upstream.patch`. The rest of the web interface (the tag on a comment, the filters of the feed and the inbox) shows categories without asking for a license.
 
 ## Build
 
@@ -52,7 +58,7 @@ Work in `./frontend` (`yarn dev` there gives hot reload), then copy the result b
 
 ```bash
 cd frontend
-git diff > ../custom/ayon-frontend/builtin-annotations.patch
+git diff > ../custom/ayon-frontend/upstream.patch
 cp -R src/containers/Annotations/. ../custom/ayon-frontend/overlay/src/containers/Annotations/
 ```
 

@@ -1,0 +1,5 @@
+[
+  { "name": "Internal", "color": "#5bb8f5" },
+  { "name": "Client", "color": "#f5a65b" },
+  { "name": "Supervisor", "color": "#b78cf5" }
+]

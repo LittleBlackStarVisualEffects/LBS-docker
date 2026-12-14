@@ -60,6 +60,13 @@ services:
       # web UI is blank. Remove this line to go back to the frontend of the image.
       - "./frontend/dist:/frontend"
 
+      # Our comment categories (custom/ayon-backend/README.md). The two files replace the
+      # server's own, which have no categories without the Powerpack addon. The folder
+      # holds comment_categories.json, the list of categories.
+      - "./custom/ayon-backend/ayon_server/activities/activity_categories.py:/backend/ayon_server/activities/activity_categories.py:ro"
+      - "./custom/ayon-backend/api/activities/activity_categories.py:/backend/api/activities/activity_categories.py:ro"
+      - "./custom/ayon-backend:/custom/ayon-backend:ro"
+
       # custom favicons
       - "./custom/favicon.ico:/frontend/favicon.ico"
       - "./custom/favicon-16x16.png:/frontend/favicon-16x16.png"

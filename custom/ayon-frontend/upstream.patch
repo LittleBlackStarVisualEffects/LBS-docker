@@ -10,6 +10,29 @@ index 428b509e1..5158db7e0 100644
  
  ## Hot reload
  - A `.tsx`/`.jsx` file that defines components must export only components (types are fine). Put everything else in a sibling module:
+diff --git a/shared/src/containers/Feed/components/CommentInput/CommentInput.tsx b/shared/src/containers/Feed/components/CommentInput/CommentInput.tsx
+index c1cd7af66..79b7273b3 100644
+--- a/shared/src/containers/Feed/components/CommentInput/CommentInput.tsx
++++ b/shared/src/containers/Feed/components/CommentInput/CommentInput.tsx
+@@ -287,6 +287,9 @@ const CommentInput: FC<CommentInputProps> = ({
+   // CATEGORY STATE
+   const [category, setCategory] = useState<null | string>(initCategory)
+   const categoryOptions = categories.filter((cat) => cat.accessLevel >= 20)
++  // Without a Powerpack license the server can still have categories of its own
++  // (custom/ayon-backend of the docker repo). With none, the Powerpack prompt stays.
++  const canUseCategories = hasLicense || categoryOptions.length > 0
+   const categoryData = categories.find((cat) => cat.name === category)
+   // Compute blended background color for category
+   const blendedCategoryColor = useBlendedCategoryColor(categoryData?.color)
+@@ -733,7 +736,7 @@ const CommentInput: FC<CommentInputProps> = ({
+       categories={categoryOptions}
+       onChange={(c) => setCategory(c)}
+       isCompact={isEditing}
+-      hasPowerpack={hasLicense}
++      hasPowerpack={canUseCategories}
+       onPowerFeature={onPowerFeature}
+       isHidden={isCategoryHidden(categoryOptions, { isGuest, isAdmin })}
+     />
 diff --git a/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts b/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts
 index cf56bd9d7..dafd9c460 100644
 --- a/shared/src/containers/Feed/components/CommentInput/hooks/useAnnotationsUpload.ts
