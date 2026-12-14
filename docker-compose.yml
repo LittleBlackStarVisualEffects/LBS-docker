@@ -54,6 +54,12 @@ services:
       - "./addons:/addons"
       - "./storage:/storage"
 
+      # Our frontend: upstream at the commit of the server image, plus the changes in
+      # custom/ayon-frontend (built-in annotation tools). Build it before starting the
+      # server: `bash custom/ayon-frontend/build.sh`. With an empty ./frontend/dist the
+      # web UI is blank. Remove this line to go back to the frontend of the image.
+      - "./frontend/dist:/frontend"
+
       # custom favicons
       - "./custom/favicon.ico:/frontend/favicon.ico"
       - "./custom/favicon-16x16.png:/frontend/favicon-16x16.png"

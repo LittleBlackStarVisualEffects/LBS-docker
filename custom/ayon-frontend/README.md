@@ -36,13 +36,13 @@ The first run clones upstream into `./frontend` and installs its dependencies, w
 
 ## Serve
 
-The server serves whatever is in `/frontend`. To serve the build, mount it in the `server` service of `docker-compose.yml`:
+The server serves whatever is in `/frontend`. The `server` service of `docker-compose.yml` mounts the build over it:
 
 ```yaml
       - "./frontend/dist:/frontend"
 ```
 
-Build before starting the server with this mount. Docker creates a missing `./frontend/dist` as an empty folder, and the web UI is then blank.
+Build before starting the server. Docker creates a missing `./frontend/dist` as an empty folder, and the web UI is then blank.
 
 After a build, restart the server (`docker compose restart server`): it reads `index.html` once, at startup. Remove the mount to go back to the frontend of the image.
 
